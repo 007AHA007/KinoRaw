@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -118,17 +120,74 @@ jobs:
 
       - name: Publish GitHub Release with direct APK download
         if: github.event_name != 'pull_request'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.apk.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: "Kino Raw (${{ steps.apk.outputs.tag }})"
-          make_latest: true
-          generate_release_notes: true
-          body: |
-            ## Kino Raw — Retro Analog Camera (${{ steps.apk.outputs.tag }})
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.apk.outputs.tag }}"
+          APK_PATH="${{ steps.apk.outputs.path }}"
+          APK_NAME="${{ steps.apk.outputs.filename }}"
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_NAME}"
 
-            ### Direct Android Download
-            Tap **`${{ steps.apk.outputs.filename }}`** under **Assets** below to download and install directly on Android 7.0+ (API 24+).
-          files: |
-            ${{ steps.apk.outputs.path }}
+          NOTES=$(cat <<EOF
+          ## Kino Raw — Retro Analog Camera (${TAG})
+
+          ### One-Click Android Download
+          [**Download ${APK_NAME}**](${DIRECT_URL})
+
+          Open the downloaded \`.apk\` file on your Android device (Android 7.0 / API 24+) to install.
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release edit "$TAG" --title "Kino Raw (${TAG})" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$APK_PATH" --title "Kino Raw (${TAG})" --notes "$NOTES" --latest
+          fi
+
+          {
+            echo "# Kino Raw APK Ready"
+            echo ""
+            echo "**Direct Download:** [${APK_NAME}](${DIRECT_URL})"
+            echo ""
+            echo "**Releases Page:** https://github.com/${{ github.repository }}/releases"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Add direct download button to README
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        env:
+          DIRECT_URL: "https://github.com/${{ github.repository }}/releases/download/${{ steps.apk.outputs.tag }}/${{ steps.apk.outputs.filename }}"
+          RELEASES_URL: "https://github.com/${{ github.repository }}/releases"
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          direct_url = os.environ["DIRECT_URL"]
+          releases_url = os.environ["RELEASES_URL"]
+          readme = Path("README.md")
+          if readme.exists():
+              text = readme.read_text(encoding="utf-8")
+              block = (
+                  "<!-- DOWNLOAD_BUTTON_START -->\n"
+                  f"[![DOWNLOAD KINO RAW APK](https://img.shields.io/badge/DOWNLOAD_APK-KinoRaw_Android-0A0A0A?style=for-the-badge&logo=android&logoColor=white)]({direct_url})\n\n"
+                  f"**Direct 1-Click APK Download:** [{direct_url}]({direct_url})  \n"
+                  f"**All Releases:** [{releases_url}]({releases_url})\n"
+                  "<!-- DOWNLOAD_BUTTON_END -->"
+              )
+              updated = re.sub(
+                  r"<!-- DOWNLOAD_BUTTON_START -->.*?<!-- DOWNLOAD_BUTTON_END -->",
+                  block,
+                  text,
+                  flags=re.DOTALL,
+              )
+              readme.write_text(updated, encoding="utf-8")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet README.md; then
+            git add README.md
+            git commit -m "docs: update direct APK download button [skip ci]"
+            git push || true
+          fi

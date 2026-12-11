@@ -1,14 +1,21 @@
 # KINO RAW // 35MM
 
+<!-- DOWNLOAD_BUTTON_START -->
+> **One-Click Download Button activates automatically** ~2 minutes after your first push to GitHub (the **Build & Release Android APK** Action builds `KinoRaw-latest.apk`, publishes it to **Releases**, and replaces this box with a direct `DOWNLOAD APK` button).
+>
+> **Where to find the APK on GitHub:**
+> - **Releases** (right sidebar of this repo) → click **`KinoRaw-latest.apk`**
+> - **Actions** tab → click the latest **Build & Release Android APK** run → click the direct download link in the summary or under **Artifacts**
+<!-- DOWNLOAD_BUTTON_END -->
+
 A black-and-white **neo-brutalist retro analog camera** for Android built with Kotlin, Jetpack Compose, and CameraX. Shoot through a live vintage viewfinder with real-time film stock grading, analog grain, optical vignette, chemical light leaks, quartz date stamps, and physical film borders — or develop existing photos inside the built-in **Darkroom Lab**.
 
 ---
 
-## Direct Download (Android APK)
+## How to Install on Android
 
-1. Open the **Releases** section in the right sidebar of this GitHub repository (or visit `https://github.com/<your-username>/<your-repo>/releases`).
-2. Under **Assets**, tap **`KinoRaw-latest.apk`** (or the latest versioned `KinoRaw-v*.apk`) to download it directly to your Android phone.
-3. Open the downloaded `.apk` file and allow **"Install unknown apps"** for your browser or file manager if prompted.
+1. Tap the **DOWNLOAD APK** button above (or open **Releases** in the right sidebar and tap **`KinoRaw-latest.apk`**).
+2. Open the downloaded `.apk` file on your Android phone and allow **"Install unknown apps"** for your browser or file manager if prompted.
 
 > **Requirements:** Android 7.0 (API 24) or higher.
 
