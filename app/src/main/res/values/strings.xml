@@ -1,0 +1,54 @@
+<resources>
+    <string name="app_name">Kino Raw</string>
+    <string name="brand_header">KINO // 35MM</string>
+    <string name="tab_camera">SHOOT</string>
+    <string name="tab_contact_sheet">ROLL</string>
+    <string name="tab_darkroom">LAB</string>
+
+    <!-- Camera Controls -->
+    <string name="cd_shutter_button">Take retro photo</string>
+    <string name="cd_switch_camera">Switch front or rear camera</string>
+    <string name="cd_toggle_flash">Toggle flash mode</string>
+    <string name="cd_toggle_grid">Cycle viewfinder grid</string>
+    <string name="cd_open_roll">Open film roll contact sheet</string>
+    <string name="cd_open_fx">Toggle analog effects panel</string>
+    <string name="cd_import_photo">Import photo from gallery into darkroom</string>
+    <string name="cd_cycle_ratio">Cycle frame aspect ratio</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_share_photo">Share developed photo</string>
+    <string name="cd_delete_photo">Delete frame</string>
+    <string name="cd_redevelop_photo">Open frame in darkroom lab</string>
+    <string name="cd_save_gallery">Save print to device gallery</string>
+    <string name="cd_empty_roll_art">Illustration of a vintage 35mm film camera and film strip</string>
+
+    <!-- Permission & Status -->
+    <string name="camera_permission_title">OPTICAL SENSOR REQUIRED</string>
+    <string name="camera_permission_body">Grant camera access to shoot through the live 35mm analog viewfinder, or import an existing photo straight into the Darkroom Lab.</string>
+    <string name="camera_permission_cta">ENABLE CAMERA</string>
+    <string name="camera_permission_import_cta">OPEN PHOTO IN LAB</string>
+    <string name="developing_frame">DEVELOPING NEGATIVE…</string>
+    <string name="saved_to_gallery">PRINT SAVED TO GALLERY</string>
+    <string name="capture_failed">SHUTTER ERROR — TRY AGAIN</string>
+
+    <!-- Contact Sheet -->
+    <string name="contact_sheet_title">CONTACT SHEET</string>
+    <string name="empty_roll_title">NO EXPOSURES YET</string>
+    <string name="empty_roll_subtitle">Load a film stock and fire the shutter, or import a photo from your library to develop with vintage grain and light leaks.</string>
+    <string name="empty_roll_shoot_cta">GO TO VIEWFINDER</string>
+    <string name="empty_roll_import_cta">IMPORT PHOTO</string>
+
+    <!-- Darkroom -->
+    <string name="darkroom_title">DARKROOM LAB</string>
+    <string name="darkroom_save_cta">DEVELOP &amp; SAVE</string>
+    <string name="darkroom_before">RAW</string>
+    <string name="darkroom_after">PRINT</string>
+    <string name="darkroom_reset">RESET</string>
+    <string name="darkroom_pick_new">IMPORT</string>
+
+    <!-- Detail -->
+    <string name="detail_title">PRINT PROOF</string>
+    <string name="delete_dialog_title">DESTROY NEGATIVE?</string>
+    <string name="delete_dialog_body">This removes the frame from your Kino Raw contact sheet. Any copy already exported to your system gallery remains intact.</string>
+    <string name="delete_confirm">DESTROY</string>
+    <string name="delete_cancel">KEEP</string>
+</resources>
