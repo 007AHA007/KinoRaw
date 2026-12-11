@@ -283,7 +283,11 @@ fun DarkroomScreen(
                                             it.copy(
                                                 filmStock = stock,
                                                 grainIntensity = stock.defaultGrain,
-                                                vignetteIntensity = stock.defaultVignette
+                                                vignetteIntensity = stock.defaultVignette,
+                                                fadeLift = stock.defaultFade,
+                                                halationIntensity = stock.defaultHalation,
+                                                chromaticAberration = stock.defaultChromatic,
+                                                lightLeak = stock.defaultLightLeak
                                             )
                                         }
                                     }
@@ -365,6 +369,20 @@ fun DarkroomScreen(
                                 onValueChange = { v -> viewModel.updateDarkroomSettings { it.copy(lightLeakIntensity = v) } }
                             )
                         }
+                        BrutalistParamSlider(
+                            label = "HALATION BLOOM",
+                            valueText = "${(state.darkroomSettings.halationIntensity * 100).roundToInt()}%",
+                            value = state.darkroomSettings.halationIntensity,
+                            valueRange = 0f..1f,
+                            onValueChange = { v -> viewModel.updateDarkroomSettings { it.copy(halationIntensity = v) } }
+                        )
+                        BrutalistParamSlider(
+                            label = "LENS FRINGING (RGB)",
+                            valueText = "${(state.darkroomSettings.chromaticAberration * 100).roundToInt()}%",
+                            value = state.darkroomSettings.chromaticAberration,
+                            valueRange = 0f..1f,
+                            onValueChange = { v -> viewModel.updateDarkroomSettings { it.copy(chromaticAberration = v) } }
+                        )
                         BrutalistParamSlider(
                             label = "DUST & SCRATCHES",
                             valueText = "${(state.darkroomSettings.dustScratches * 100).roundToInt()}%",

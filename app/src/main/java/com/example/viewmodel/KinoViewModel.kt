@@ -112,7 +112,11 @@ class KinoViewModel(application: Application) : AndroidViewModel(application) {
                 cameraSettings = state.cameraSettings.copy(
                     filmStock = stock,
                     grainIntensity = stock.defaultGrain,
-                    vignetteIntensity = stock.defaultVignette
+                    vignetteIntensity = stock.defaultVignette,
+                    fadeLift = stock.defaultFade,
+                    halationIntensity = stock.defaultHalation,
+                    chromaticAberration = stock.defaultChromatic,
+                    lightLeak = stock.defaultLightLeak
                 )
             )
         }
@@ -124,6 +128,14 @@ class KinoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCameraVignette(intensity: Float) {
         _uiState.update { it.copy(cameraSettings = it.cameraSettings.copy(vignetteIntensity = intensity)) }
+    }
+
+    fun setCameraHalation(intensity: Float) {
+        _uiState.update { it.copy(cameraSettings = it.cameraSettings.copy(halationIntensity = intensity)) }
+    }
+
+    fun setCameraChromatic(intensity: Float) {
+        _uiState.update { it.copy(cameraSettings = it.cameraSettings.copy(chromaticAberration = intensity)) }
     }
 
     fun setCameraLightLeak(style: LightLeakStyle) {

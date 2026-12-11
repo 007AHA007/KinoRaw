@@ -412,6 +412,8 @@ fun CameraScreen(
                 settings = state.cameraSettings,
                 onGrainChange = viewModel::setCameraGrain,
                 onVignetteChange = viewModel::setCameraVignette,
+                onHalationChange = viewModel::setCameraHalation,
+                onChromaticChange = viewModel::setCameraChromatic,
                 onLightLeakChange = viewModel::setCameraLightLeak,
                 onDustChange = viewModel::setCameraDust,
                 onDateStampChange = viewModel::setCameraDateStamp,
@@ -841,18 +843,26 @@ private fun CameraAnalogFxDrawer(
     settings: AnalogEffectSettings,
     onGrainChange: (Float) -> Unit,
     onVignetteChange: (Float) -> Unit,
+    onHalationChange: (Float) -> Unit,
+    onChromaticChange: (Float) -> Unit,
     onLightLeakChange: (LightLeakStyle) -> Unit,
     onDustChange: (Float) -> Unit,
     onDateStampChange: (DateStampMode) -> Unit,
     onBorderChange: (FrameBorderStyle) -> Unit
 ) {
-    val grainSteps = listOf(0f, 0.35f, 0.65f, 1.0f)
-    val grainIdx = grainSteps.indices.minByOrNull { kotlin.math.abs(grainSteps[it] - settings.grainIntensity) } ?: 1
+    val grainSteps = listOf(0f, 0.40f, 0.72f, 1.0f)
+    val grainIdx = grainSteps.indices.minByOrNull { kotlin.math.abs(grainSteps[it] - settings.grainIntensity) } ?: 2
 
-    val vigSteps = listOf(0f, 0.40f, 0.75f, 1.0f)
+    val vigSteps = listOf(0f, 0.45f, 0.75f, 1.0f)
     val vigIdx = vigSteps.indices.minByOrNull { kotlin.math.abs(vigSteps[it] - settings.vignetteIntensity) } ?: 1
 
-    val dustSteps = listOf(0f, 0.35f, 0.80f)
+    val haloSteps = listOf(0f, 0.50f, 0.90f)
+    val haloIdx = haloSteps.indices.minByOrNull { kotlin.math.abs(haloSteps[it] - settings.halationIntensity) } ?: 1
+
+    val chromaSteps = listOf(0f, 0.45f, 0.85f)
+    val chromaIdx = chromaSteps.indices.minByOrNull { kotlin.math.abs(chromaSteps[it] - settings.chromaticAberration) } ?: 1
+
+    val dustSteps = listOf(0f, 0.42f, 0.85f)
     val dustIdx = dustSteps.indices.minByOrNull { kotlin.math.abs(dustSteps[it] - settings.dustScratches) } ?: 1
 
     Column(
@@ -861,14 +871,14 @@ private fun CameraAnalogFxDrawer(
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .background(MaterialTheme.colorScheme.surface)
             .border(2.5.dp, MaterialTheme.colorScheme.outline)
-            .heightIn(max = 220.dp)
+            .heightIn(max = 240.dp)
             .verticalScroll(rememberScrollState())
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         FxDrawerRow(label = "GRAIN ${(settings.grainIntensity * 100).roundToInt()}%") {
             BrutalistSegmentedRow(
-                options = listOf("0%", "35%", "65%", "MAX"),
+                options = listOf("0%", "40%", "72%", "MAX"),
                 selectedIndex = grainIdx,
                 onSelect = { onGrainChange(grainSteps[it]) }
             )
@@ -879,6 +889,29 @@ private fun CameraAnalogFxDrawer(
                 selectedIndex = vigIdx,
                 onSelect = { onVignetteChange(vigSteps[it]) }
             )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("HALATION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(3.dp))
+                BrutalistSegmentedRow(
+                    options = listOf("OFF", "GLOW", "CINE"),
+                    selectedIndex = haloIdx,
+                    onSelect = { onHalationChange(haloSteps[it]) }
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("LENS FRINGE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(3.dp))
+                BrutalistSegmentedRow(
+                    options = listOf("OFF", "MID", "LO-FI"),
+                    selectedIndex = chromaIdx,
+                    onSelect = { onChromaticChange(chromaSteps[it]) }
+                )
+            }
         }
         FxDrawerRow(label = "LIGHT LEAK") {
             BrutalistSegmentedRow(

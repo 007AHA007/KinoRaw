@@ -7,6 +7,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -22,16 +23,20 @@ import com.example.model.LightLeakStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * High-precision analog darkroom bitmap processor.
- * Applies authentic vintage film color matrices, matte fade lift, silver-halide grain,
- * optical vignette, chemical light leaks, dust/scratches, LED quartz date stamp,
- * and physical film/contact-sheet borders.
+ * Authentic analog film darkroom processor.
+ * Combines vintage lens softness, RGB chromatic aberration, highlight halation bloom,
+ * non-linear film S-curve & split-tone LUTs, resolution-scaled clumped silver-halide grain,
+ * heavy optical vignette, multi-layered chemical light leaks, film dust & hairs,
+ * glowing 1990s 7-segment quartz LED date stamps, and physical film borders.
  */
 object AnalogPhotoProcessor {
 
@@ -39,7 +44,7 @@ object AnalogPhotoProcessor {
         source: Bitmap,
         settings: AnalogEffectSettings,
         frameNumber: Int = 1,
-        maxEdgePx: Int = 1920,
+        maxEdgePx: Int = 1800,
         seed: Long = 19940101L,
         applyAspectCrop: Boolean = true
     ): Bitmap {
@@ -58,43 +63,68 @@ object AnalogPhotoProcessor {
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
 
-        // 1. Film stock color matrix + contrast + matte fade lift
+        // 1. Base color pass with vintage lens micro-softening (removes harsh smartphone oversharpening)
         val matrixValues = FilmStock.buildCombinedMatrixValues(
             base = settings.filmStock.colorMatrixValues,
             contrastBoost = settings.contrastBoost,
-            fadeLift = settings.fadeLift
+            fadeLift = settings.fadeLift * 0.45f // Rest of matte lift happens in non-linear LUT toe!
         )
         val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(ColorMatrix(matrixValues))
         }
         canvas.drawBitmap(scaled, 0f, 0f, colorPaint)
+
+        // Subtle vintage plastic/glass lens softness blend
+        val softScale = 0.42f
+        val softW = max(1, (width * softScale).roundToInt())
+        val softH = max(1, (height * softScale).roundToInt())
+        val softSmall = Bitmap.createScaledBitmap(output, softW, softH, true)
+        val softUp = Bitmap.createScaledBitmap(softSmall, width, height, true)
+        softSmall.recycle()
+        val softPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            alpha = (52 + (settings.halationIntensity * 48f).roundToInt()).coerceIn(45, 115)
+        }
+        canvas.drawBitmap(softUp, 0f, 0f, softPaint)
+        softUp.recycle()
+
         if (scaled !== source) {
             scaled.recycle()
         }
 
-        // 2. Silver-halide procedural film grain
-        if (settings.grainIntensity > 0.01f) {
-            applyAnalogGrain(output, settings.grainIntensity, settings.filmStock.isMonochrome, seed)
+        // 2. Highlight Halation & Vintage Film Bloom (glowing red-orange/silver film halo around highlights!)
+        if (settings.halationIntensity > 0.05f) {
+            applyFilmHalationBloom(output, canvas, settings.halationIntensity, settings.filmStock.warmHalation)
         }
 
-        // 3. Optical lens vignette
+        // 3. Combined Pixel Pass:
+        //    - Radial RGB Chromatic Aberration (vintage lens color fringing at edges)
+        //    - Non-linear Film S-Curve + Matte Shadow Toe + Highlight Roll-off
+        //    - Authentic Split-Toning (shadow color cast vs highlight color cast)
+        //    - Resolution-scaled Clumped Silver-Halide Film Grain (visible on modern high-DPI screens!)
+        applyEmulsionLutFringingAndGrain(
+            bitmap = output,
+            settings = settings,
+            seed = seed
+        )
+
+        // 4. Deep Optical Lens Vignette (with subtle warm/dark mechanical corner falloff)
         if (settings.vignetteIntensity > 0.01f) {
             drawOpticalVignette(canvas, width, height, settings.vignetteIntensity)
         }
 
-        // 4. Chemical light leaks
+        // 5. Multi-Layered Chemical Light Leaks
         if (settings.lightLeak != LightLeakStyle.NONE && settings.lightLeakIntensity > 0.01f) {
             drawLightLeak(canvas, width, height, settings.lightLeak, settings.lightLeakIntensity)
         }
 
-        // 5. Film dust specks & hairline vertical scratches
+        // 6. Film Dust, Micro-Hairs & Transport Scratches
         if (settings.dustScratches > 0.01f) {
             drawDustAndScratches(canvas, width, height, settings.dustScratches, seed)
         }
 
-        // 6. Retro quartz LED date stamp
+        // 7. Authentic 1990s Point-and-Shoot Glowing 7-Segment LED Quartz Date Stamp
         if (settings.dateStamp != DateStampMode.OFF) {
-            drawQuartzDateStamp(
+            drawSevenSegmentQuartzStamp(
                 canvas = canvas,
                 width = width,
                 height = height,
@@ -103,7 +133,7 @@ object AnalogPhotoProcessor {
             )
         }
 
-        // 7. Physical film frame border
+        // 8. Physical Film Frame Border
         return if (settings.frameBorder != FrameBorderStyle.NONE) {
             val framed = applyFrameBorder(output, settings, frameNumber)
             output.recycle()
@@ -111,6 +141,213 @@ object AnalogPhotoProcessor {
         } else {
             output
         }
+    }
+
+    /**
+     * Extracts bright highlights into a low-res tinted buffer and blends it back with SCREEN mode,
+     * replicating genuine 35mm film halation (warm amber-red glow on color stock, dreamy silver bloom on B&W).
+     */
+    private fun applyFilmHalationBloom(
+        source: Bitmap,
+        targetCanvas: Canvas,
+        intensity: Float,
+        warmHalation: Boolean
+    ) {
+        val w = source.width
+        val h = source.height
+        val bw = max(32, w / 14)
+        val bh = max(32, h / 14)
+        val small = Bitmap.createScaledBitmap(source, bw, bh, true)
+        val pixels = IntArray(bw * bh)
+        small.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+
+        val threshold = 165
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            val luma = (r * 3 + g * 6 + b) / 10
+            if (luma <= threshold) {
+                pixels[i] = 0xFF000000.toInt()
+            } else {
+                val excess = ((luma - threshold) * 255 / (255 - threshold)).coerceIn(0, 255)
+                if (warmHalation) {
+                    // Red-amber emulsion halation (Cinestill / Kodak glow)
+                    val hr = excess
+                    val hg = (excess * 0.44f).roundToInt()
+                    val hb = (excess * 0.12f).roundToInt()
+                    pixels[i] = (0xFF shl 24) or (hr shl 16) or (hg shl 8) or hb
+                } else {
+                    // Silver gelatin white highlight bloom
+                    val hv = (excess * 0.85f).roundToInt()
+                    pixels[i] = (0xFF shl 24) or (hv shl 16) or (hv shl 8) or hv
+                }
+            }
+        }
+        small.setPixels(pixels, 0, bw, 0, 0, bw, bh)
+
+        // Two-stage downsample blur for creamy optical falloff
+        val blur1 = Bitmap.createScaledBitmap(small, max(16, bw / 2), max(16, bh / 2), true)
+        small.recycle()
+        val bloom = Bitmap.createScaledBitmap(blur1, w, h, true)
+        blur1.recycle()
+
+        val bloomPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            alpha = (intensity.coerceIn(0f, 1f) * 185f).roundToInt().coerceIn(0, 210)
+        }
+        targetCanvas.drawBitmap(bloom, 0f, 0f, bloomPaint)
+        bloom.recycle()
+    }
+
+    /**
+     * Single high-speed pixel pass applying:
+     * 1. Radial RGB chromatic aberration (vintage lens edge fringing)
+     * 2. Per-channel film S-curve + matte lifted black toe + rolled-off creamy whites
+     * 3. Shadow / highlight split-toning
+     * 4. Resolution-proportional clumped organic silver-halide grain
+     */
+    private fun applyEmulsionLutFringingAndGrain(
+        bitmap: Bitmap,
+        settings: AnalogEffectSettings,
+        seed: Long
+    ) {
+        val width = bitmap.width
+        val height = bitmap.height
+        val srcPixels = IntArray(width * height)
+        bitmap.getPixels(srcPixels, 0, width, 0, 0, width, height)
+        val dstPixels = IntArray(width * height)
+
+        val stock = settings.filmStock
+        val fade = settings.fadeLift.coerceIn(0f, 1f)
+        val sCurve = stock.sCurveStrength.coerceIn(0f, 1f)
+
+        // Build 256-entry non-linear film tone curve LUT (matte toe + punchy midtone S-curve + soft shoulder)
+        val curveLut = IntArray(256)
+        val blackFloor = (fade * 38f).roundToInt() // Genuine faded vintage print black floor
+        val whiteCeiling = (255f - fade * 16f).roundToInt() // Creamy vintage paper highlights (not harsh 255)
+        for (v in 0..255) {
+            val norm = v / 255f
+            // Smooth cosine S-curve blended with linear
+            val sShaped = (0.5f - 0.5f * cos(norm * PI).toFloat())
+            val blended = norm * (1f - sCurve * 0.65f) + sShaped * (sCurve * 0.65f)
+            val mapped = blackFloor + blended * (whiteCeiling - blackFloor)
+            curveLut[v] = mapped.roundToInt().coerceIn(0, 255)
+        }
+
+        // Precompute split-tone offsets by luminance (0..255)
+        val splitR = IntArray(256)
+        val splitG = IntArray(256)
+        val splitB = IntArray(256)
+        for (l in 0..255) {
+            val t = l / 255f
+            val shadowW = (1f - t) * (1f - t)
+            val highW = t * t
+            splitR[l] = ((stock.shadowTintR * shadowW + stock.highlightTintR * highW) * 82f).roundToInt()
+            splitG[l] = ((stock.shadowTintG * shadowW + stock.highlightTintG * highW) * 82f).roundToInt()
+            splitB[l] = ((stock.shadowTintB * shadowW + stock.highlightTintB * highW) * 82f).roundToInt()
+        }
+
+        // Chromatic aberration horizontal edge shift (scaled to image width)
+        val maxShift = if (settings.chromaticAberration > 0.02f && !stock.isMonochrome) {
+            max(1, (width * 0.0048f * settings.chromaticAberration).roundToInt())
+        } else {
+            0
+        }
+
+        // Resolution-scaled clumped film grain grid (2x2 or 3x3 organic grain clusters so grain is visibly tactile!)
+        val grainBlock = max(1, (max(width, height) / 560f).roundToInt()).coerceIn(1, 3)
+        val gw = (width + grainBlock - 1) / grainBlock
+        val gh = (height + grainBlock - 1) / grainBlock
+        val grainAmp = (settings.grainIntensity.coerceIn(0f, 1f) * 84f).roundToInt()
+        val grainField = if (grainAmp > 1) {
+            IntArray(gw * gh).also { field ->
+                var rng = seed xor 0x5DEECE66DL
+                if (rng == 0L) rng = 0x9E3779B97F4A7C15UL.toLong()
+                val half = grainAmp / 2
+                for (i in field.indices) {
+                    // Sum of 2 uniform samples -> triangular Gaussian-like organic film grain distribution
+                    rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17)
+                    val n1 = ((rng and 0xFF).toInt() * grainAmp) shr 8
+                    rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17)
+                    val n2 = ((rng and 0xFF).toInt() * grainAmp) shr 8
+                    field[i] = ((n1 + n2) shr 1) - half
+                }
+            }
+        } else {
+            null
+        }
+
+        val sat = stock.saturationScale
+        val cx = width * 0.5f
+
+        for (y in 0 until height) {
+            val rowOff = y * width
+            val gyOff = (y / grainBlock) * gw
+
+            for (x in 0 until width) {
+                val idx = rowOff + x
+
+                // Radial edge chromatic aberration (shifts Red outward, Blue inward near frame edges)
+                val rRaw: Int
+                val gRaw: Int
+                val bRaw: Int
+                if (maxShift > 0) {
+                    val edgeFactor = abs((x - cx) / cx)
+                    val shift = (edgeFactor * edgeFactor * maxShift).roundToInt()
+                    val rx = (x + shift).coerceIn(0, width - 1)
+                    val bx = (x - shift).coerceIn(0, width - 1)
+                    rRaw = (srcPixels[rowOff + rx] shr 16) and 0xFF
+                    gRaw = (srcPixels[idx] shr 8) and 0xFF
+                    bRaw = srcPixels[rowOff + bx] and 0xFF
+                } else {
+                    val c = srcPixels[idx]
+                    rRaw = (c shr 16) and 0xFF
+                    gRaw = (c shr 8) and 0xFF
+                    bRaw = c and 0xFF
+                }
+
+                // Apply film S-curve & faded matte toe/shoulder LUT
+                var r = curveLut[rRaw]
+                var g = curveLut[gRaw]
+                var b = curveLut[bRaw]
+
+                // Vintage saturation adjustment (faded 70s/80s stocks vs vivid cross-pro)
+                val luma = ((r * 3 + g * 6 + b) / 10).coerceIn(0, 255)
+                if (!stock.isMonochrome && abs(sat - 1f) > 0.01f) {
+                    r = (luma + ((r - luma) * sat)).roundToInt().coerceIn(0, 255)
+                    g = (luma + ((g - luma) * sat)).roundToInt().coerceIn(0, 255)
+                    b = (luma + ((b - luma) * sat)).roundToInt().coerceIn(0, 255)
+                }
+
+                // Split-tone cast (cool shadows / warm creamy highlights)
+                r = (r + splitR[luma]).coerceIn(0, 255)
+                g = (g + splitG[luma]).coerceIn(0, 255)
+                b = (b + splitB[luma]).coerceIn(0, 255)
+
+                // Organic clumped silver-halide grain (strongest in shadows & midtones like real film)
+                if (grainField != null) {
+                    val baseNoise = grainField[gyOff + (x / grainBlock)]
+                    val midWeight = 255 - abs(luma - 118)
+                    val weighted = (baseNoise * (155 + (midWeight shr 1))) shr 8
+                    if (stock.isMonochrome) {
+                        r = (r + weighted).coerceIn(0, 255)
+                        g = (g + weighted).coerceIn(0, 255)
+                        b = (b + weighted).coerceIn(0, 255)
+                    } else {
+                        val tintJitter = (baseNoise shr 2)
+                        r = (r + weighted + (tintJitter shr 1)).coerceIn(0, 255)
+                        g = (g + weighted).coerceIn(0, 255)
+                        b = (b + weighted - (tintJitter shr 1)).coerceIn(0, 255)
+                    }
+                }
+
+                dstPixels[idx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+
+        bitmap.setPixels(dstPixels, 0, width, 0, 0, width, height)
     }
 
     private fun cropToAspectRatio(source: Bitmap, ratio: AspectRatioMode): Bitmap {
@@ -145,56 +382,6 @@ object AnalogPhotoProcessor {
         return Bitmap.createScaledBitmap(source, newW, newH, true)
     }
 
-    private fun applyAnalogGrain(
-        bitmap: Bitmap,
-        intensity: Float,
-        isMonochrome: Boolean,
-        seed: Long
-    ) {
-        val width = bitmap.width
-        val height = bitmap.height
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        // Fast XORShift PRNG for zero-allocation tight pixel loop
-        var rng = seed xor 0x5DEECE66DL
-        if (rng == 0L) rng = 0x123456789AL
-        val amplitude = (intensity.coerceIn(0f, 1f) * 58f).roundToInt().coerceAtLeast(1)
-        val halfAmp = amplitude / 2
-
-        for (i in pixels.indices) {
-            rng = rng xor (rng shl 13)
-            rng = rng xor (rng ushr 7)
-            rng = rng xor (rng shl 17)
-            val noise = ((rng and 0xFF).toInt() * amplitude shr 8) - halfAmp
-
-            val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-
-            // Slightly stronger grain in midtones, gentler in deep highlights
-            val luma = (r * 3 + g * 6 + b) / 10
-            val midWeight = 255 - kotlin.math.abs(luma - 128)
-            val weightedNoise = (noise * (140 + (midWeight shr 1))) shr 8
-
-            if (isMonochrome) {
-                val nr = (r + weightedNoise).coerceIn(0, 255)
-                val ng = (g + weightedNoise).coerceIn(0, 255)
-                val nb = (b + weightedNoise).coerceIn(0, 255)
-                pixels[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
-            } else {
-                // Subtle chroma grain jitter for authentic color emulsion
-                val chromaJitter = (((rng ushr 8) and 0x0F).toInt() - 8) * amplitude / 96
-                val nr = (r + weightedNoise + chromaJitter).coerceIn(0, 255)
-                val ng = (g + weightedNoise).coerceIn(0, 255)
-                val nb = (b + weightedNoise - chromaJitter).coerceIn(0, 255)
-                pixels[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
-            }
-        }
-        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-    }
-
     private fun drawOpticalVignette(
         canvas: Canvas,
         width: Int,
@@ -203,9 +390,9 @@ object AnalogPhotoProcessor {
     ) {
         val cx = width * 0.5f
         val cy = height * 0.5f
-        val radius = max(width, height) * 0.78f
-        val edgeAlpha = (intensity.coerceIn(0f, 1f) * 215f).roundToInt().coerceIn(0, 235)
-        val midAlpha = (edgeAlpha * 0.35f).roundToInt()
+        val radius = max(width, height) * 0.74f
+        val edgeAlpha = (intensity.coerceIn(0f, 1f) * 235f).roundToInt().coerceIn(0, 242)
+        val midAlpha = (edgeAlpha * 0.44f).roundToInt()
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
@@ -214,10 +401,10 @@ object AnalogPhotoProcessor {
                 radius,
                 intArrayOf(
                     Color.TRANSPARENT,
-                    Color.argb(midAlpha, 0, 0, 0),
-                    Color.argb(edgeAlpha, 0, 0, 0)
+                    Color.argb(midAlpha, 8, 6, 4),
+                    Color.argb(edgeAlpha, 4, 3, 2)
                 ),
-                floatArrayOf(0.42f, 0.78f, 1.0f),
+                floatArrayOf(0.32f, 0.72f, 1.0f),
                 Shader.TileMode.CLAMP
             )
         }
@@ -241,37 +428,64 @@ object AnalogPhotoProcessor {
         when (style) {
             LightLeakStyle.NONE -> return
             LightLeakStyle.SILVER_HALO -> {
-                val a1 = (175 * alphaScale).roundToInt()
-                val a2 = (70 * alphaScale).roundToInt()
+                val a1 = (195 * alphaScale).roundToInt()
+                val a2 = (85 * alphaScale).roundToInt()
                 paint.shader = LinearGradient(
-                    0f, 0f, w * 0.48f, h * 0.15f,
+                    0f, 0f, w * 0.48f, h * 0.14f,
                     intArrayOf(
-                        Color.argb(a1, 245, 245, 240),
-                        Color.argb(a2, 220, 220, 215),
+                        Color.argb(a1, 250, 250, 244),
+                        Color.argb(a2, 225, 225, 218),
                         Color.TRANSPARENT
                     ),
-                    floatArrayOf(0f, 0.4f, 1f),
+                    floatArrayOf(0f, 0.36f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
 
-                val a3 = (130 * alphaScale).roundToInt()
+                val a3 = (150 * alphaScale).roundToInt()
                 paint.shader = RadialGradient(
-                    w * 0.92f, h * 0.88f, max(w, h) * 0.42f,
-                    intArrayOf(Color.argb(a3, 255, 255, 255), Color.TRANSPARENT),
+                    w * 0.94f, h * 0.86f, max(w, h) * 0.44f,
+                    intArrayOf(Color.argb(a3, 255, 255, 252), Color.TRANSPARENT),
                     floatArrayOf(0f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
             }
             LightLeakStyle.WARM_EDGE -> {
-                val a1 = (210 * alphaScale).roundToInt()
-                val a2 = (115 * alphaScale).roundToInt()
+                // Authentic 35mm back-door film seal red-orange vertical burn band
+                val a1 = (230 * alphaScale).roundToInt()
+                val a2 = (145 * alphaScale).roundToInt()
+                val a3 = (65 * alphaScale).roundToInt()
                 paint.shader = LinearGradient(
-                    0f, h * 0.5f, w * 0.52f, h * 0.45f,
+                    0f, h * 0.5f, w * 0.54f, h * 0.42f,
                     intArrayOf(
-                        Color.argb(a1, 255, 72, 16),
-                        Color.argb(a2, 255, 162, 36),
+                        Color.argb(a1, 255, 58, 12),
+                        Color.argb(a2, 255, 146, 26),
+                        Color.argb(a3, 255, 210, 88),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.28f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+
+                // Secondary subtle lower-right ember flare
+                paint.shader = RadialGradient(
+                    w * 0.96f, h * 0.72f, max(w, h) * 0.36f,
+                    intArrayOf(Color.argb((120 * alphaScale).roundToInt(), 255, 84, 24), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+            LightLeakStyle.SOLAR_BURN -> {
+                val a1 = (230 * alphaScale).roundToInt()
+                val a2 = (140 * alphaScale).roundToInt()
+                paint.shader = RadialGradient(
+                    w * 0.88f, h * 0.14f, max(w, h) * 0.72f,
+                    intArrayOf(
+                        Color.argb(a1, 255, 215, 92),
+                        Color.argb(a2, 242, 62, 52),
                         Color.TRANSPARENT
                     ),
                     floatArrayOf(0f, 0.42f, 1f),
@@ -279,34 +493,19 @@ object AnalogPhotoProcessor {
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
             }
-            LightLeakStyle.SOLAR_BURN -> {
-                val a1 = (215 * alphaScale).roundToInt()
-                val a2 = (120 * alphaScale).roundToInt()
-                paint.shader = RadialGradient(
-                    w * 0.88f, h * 0.14f, max(w, h) * 0.65f,
-                    intArrayOf(
-                        Color.argb(a1, 255, 200, 75),
-                        Color.argb(a2, 240, 58, 72),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, h, paint)
-            }
             LightLeakStyle.PRISM_BLEED -> {
-                val a1 = (170 * alphaScale).roundToInt()
+                val a1 = (195 * alphaScale).roundToInt()
                 paint.shader = LinearGradient(
-                    0f, 0f, w * 0.45f, h * 0.5f,
-                    intArrayOf(Color.argb(a1, 255, 50, 95), Color.TRANSPARENT),
+                    0f, 0f, w * 0.52f, h * 0.52f,
+                    intArrayOf(Color.argb(a1, 255, 42, 92), Color.TRANSPARENT),
                     floatArrayOf(0f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
 
                 paint.shader = LinearGradient(
-                    w, h, w * 0.55f, h * 0.5f,
-                    intArrayOf(Color.argb(a1, 40, 205, 225), Color.TRANSPARENT),
+                    w, h, w * 0.48f, h * 0.48f,
+                    intArrayOf(Color.argb(a1, 28, 210, 232), Color.TRANSPARENT),
                     floatArrayOf(0f, 1f),
                     Shader.TileMode.CLAMP
                 )
@@ -324,73 +523,186 @@ object AnalogPhotoProcessor {
     ) {
         val random = Random(seed + 7919L)
         val minDim = min(width, height).toFloat()
-        val scratchCount = (intensity * 7f).roundToInt().coerceAtLeast(1)
-        val dustCount = (intensity * 42f).roundToInt().coerceAtLeast(4)
+        val scratchCount = (intensity * 10f).roundToInt().coerceAtLeast(2)
+        val dustCount = (intensity * 68f).roundToInt().coerceAtLeast(8)
+        val fiberCount = (intensity * 6f).roundToInt().coerceAtLeast(1)
 
         val scratchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1f, minDim * 0.0014f)
+            strokeWidth = max(1.1f, minDim * 0.0016f)
         }
 
         // Hairline vertical film transport scratches
         repeat(scratchCount) {
             val x = random.nextFloat() * width
-            val yStart = random.nextFloat() * height * 0.6f
-            val length = height * (0.15f + random.nextFloat() * 0.55f)
-            val isLight = random.nextBoolean()
-            val alpha = ((45 + random.nextInt(90)) * intensity).roundToInt().coerceIn(20, 145)
+            val yStart = random.nextFloat() * height * 0.55f
+            val length = height * (0.18f + random.nextFloat() * 0.62f)
+            val isLight = random.nextFloat() > 0.3f
+            val alpha = ((65 + random.nextInt(115)) * intensity).roundToInt().coerceIn(30, 180)
             scratchPaint.color = if (isLight) {
-                Color.argb(alpha, 245, 245, 240)
+                Color.argb(alpha, 248, 245, 238)
             } else {
-                Color.argb(alpha, 15, 15, 15)
+                Color.argb(alpha, 12, 12, 12)
             }
-            val drift = (random.nextFloat() - 0.5f) * minDim * 0.01f
+            val drift = (random.nextFloat() - 0.5f) * minDim * 0.008f
             canvas.drawLine(x, yStart, x + drift, (yStart + length).coerceAtMost(height.toFloat()), scratchPaint)
         }
 
-        // Micro dust specks & fibers
+        // Tiny curved organic darkroom dust fibers
+        val fiberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1f, minDim * 0.0014f)
+            strokeCap = Paint.Cap.ROUND
+        }
+        repeat(fiberCount) {
+            val fx = random.nextFloat() * width
+            val fy = random.nextFloat() * height
+            val len = minDim * (0.014f + random.nextFloat() * 0.025f)
+            val alpha = ((90 + random.nextInt(110)) * intensity).roundToInt().coerceIn(45, 200)
+            fiberPaint.color = Color.argb(alpha, 246, 244, 236)
+            val path = Path().apply {
+                moveTo(fx, fy)
+                quadTo(
+                    fx + (random.nextFloat() - 0.5f) * len,
+                    fy + (random.nextFloat() - 0.5f) * len,
+                    fx + (random.nextFloat() - 0.5f) * len * 1.4f,
+                    fy + (random.nextFloat() - 0.5f) * len * 1.4f
+                )
+            }
+            canvas.drawPath(path, fiberPaint)
+        }
+
+        // Micro dust specks
         val dustPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }
         repeat(dustCount) {
             val cx = random.nextFloat() * width
             val cy = random.nextFloat() * height
-            val r = max(0.8f, minDim * (0.0008f + random.nextFloat() * 0.0022f))
-            val alpha = ((70 + random.nextInt(125)) * intensity).roundToInt().coerceIn(35, 195)
-            dustPaint.color = if (random.nextFloat() > 0.35f) {
-                Color.argb(alpha, 248, 248, 244)
+            val r = max(1.0f, minDim * (0.0009f + random.nextFloat() * 0.0028f))
+            val alpha = ((85 + random.nextInt(135)) * intensity).roundToInt().coerceIn(45, 220)
+            dustPaint.color = if (random.nextFloat() > 0.30f) {
+                Color.argb(alpha, 248, 246, 240)
             } else {
-                Color.argb(alpha, 12, 12, 12)
+                Color.argb(alpha, 14, 12, 10)
             }
             canvas.drawCircle(cx, cy, r, dustPaint)
         }
     }
 
-    private fun drawQuartzDateStamp(
+    /**
+     * Draws authentic 1990s 35mm point-and-shoot glowing 7-segment LED quartz date characters
+     * (like Olympus Mju / Contax T2 / Yashica T4) with warm red-orange phosphor halation.
+     */
+    private fun drawSevenSegmentQuartzStamp(
         canvas: Canvas,
         width: Int,
         height: Int,
         mode: DateStampMode,
         monochrome: Boolean
     ) {
-        val dateText = formatDateStamp(mode)
-        val textSize = max(18f, min(width, height) * 0.038f)
+        val text = formatDateStamp(mode)
+        if (text.isEmpty()) return
+
+        val minDim = min(width, height).toFloat()
+        val digitH = max(20f, minDim * 0.042f)
+        val digitW = digitH * 0.56f
+        val stroke = max(2.2f, digitH * 0.135f)
+        val gap = digitW * 0.34f
+        val spaceW = digitW * 0.65f
         val marginX = width * 0.055f
         val marginY = height * 0.055f
 
-        val baseColor = if (monochrome) Color.rgb(245, 245, 240) else Color.rgb(255, 112, 24)
-        val glowColor = if (monochrome) Color.argb(135, 255, 255, 255) else Color.argb(165, 255, 68, 0)
+        var totalW = 0f
+        text.forEach { ch ->
+            totalW += when (ch) {
+                ' ' -> spaceW
+                '\'' -> digitW * 0.32f
+                else -> digitW + gap
+            }
+        }
+        val startX = width - marginX - totalW
+        val topY = height - marginY - digitH
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            this.textSize = textSize
-            textAlign = Paint.Align.RIGHT
-            letterSpacing = 0.14f
-            color = baseColor
-            setShadowLayer(textSize * 0.28f, 0f, 0f, glowColor)
+        val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = stroke * 2.5f
+            color = if (monochrome) Color.argb(95, 255, 255, 255) else Color.argb(120, 255, 48, 0)
+        }
+        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = stroke
+            color = if (monochrome) Color.rgb(245, 245, 238) else Color.rgb(255, 118, 22)
+        }
+        val hotCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = stroke * 0.45f
+            color = if (monochrome) Color.WHITE else Color.rgb(255, 212, 130)
         }
 
-        canvas.drawText(dateText, width - marginX, height - marginY, paint)
+        // Draw 3 layers (phosphor halo -> LED orange -> hot inner filament)
+        for (paint in listOf(outerGlowPaint, corePaint, hotCorePaint)) {
+            var cursorX = startX
+            text.forEach { ch ->
+                when (ch) {
+                    ' ' -> cursorX += spaceW
+                    '\'' -> {
+                        canvas.drawLine(
+                            cursorX + digitW * 0.14f,
+                            topY,
+                            cursorX + digitW * 0.08f,
+                            topY + digitH * 0.28f,
+                            paint
+                        )
+                        cursorX += digitW * 0.32f
+                    }
+                    in '0'..'9' -> {
+                        drawLedDigit(canvas, ch - '0', cursorX, topY, digitW, digitH, paint)
+                        cursorX += digitW + gap
+                    }
+                    else -> cursorX += digitW * 0.5f
+                }
+            }
+        }
+    }
+
+    private fun drawLedDigit(
+        canvas: Canvas,
+        digit: Int,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        paint: Paint
+    ) {
+        // Segment bitmask: A(top)=1, B(top-right)=2, C(bot-right)=4, D(bot)=8, E(bot-left)=16, F(top-left)=32, G(mid)=64
+        val masks = intArrayOf(
+            0b0111111, // 0
+            0b0000110, // 1
+            0b1011011, // 2
+            0b1001111, // 3
+            0b1100110, // 4
+            0b1101101, // 5
+            0b1111101, // 6
+            0b0000111, // 7
+            0b1111111, // 8
+            0b1101111  // 9
+        )
+        val mask = masks[digit.coerceIn(0, 9)]
+        val midY = y + h * 0.5f
+        val inset = w * 0.12f
+        val slant = w * 0.08f // Subtle classic italic LED slant!
+
+        if ((mask and 1) != 0) canvas.drawLine(x + inset + slant, y, x + w - inset + slant, y, paint) // A
+        if ((mask and 2) != 0) canvas.drawLine(x + w + slant, y + inset, x + w + slant * 0.5f, midY - inset, paint) // B
+        if ((mask and 4) != 0) canvas.drawLine(x + w + slant * 0.5f, midY + inset, x + w, y + h - inset, paint) // C
+        if ((mask and 8) != 0) canvas.drawLine(x + inset, y + h, x + w - inset, y + h, paint) // D
+        if ((mask and 16) != 0) canvas.drawLine(x + slant * 0.5f, midY + inset, x, y + h - inset, paint) // E
+        if ((mask and 32) != 0) canvas.drawLine(x + slant, y + inset, x + slant * 0.5f, midY - inset, paint) // F
+        if ((mask and 64) != 0) canvas.drawLine(x + inset + slant * 0.5f, midY, x + w - inset + slant * 0.5f, midY, paint) // G
     }
 
     fun formatDateStamp(mode: DateStampMode, nowMillis: Long = System.currentTimeMillis()): String {
@@ -427,7 +739,6 @@ object AnalogPhotoProcessor {
                 canvas.drawColor(Color.rgb(10, 10, 10))
                 canvas.drawBitmap(photo, sidePad.toFloat(), bandH.toFloat(), null)
 
-                // Sprocket holes top & bottom
                 val holePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.rgb(244, 244, 240)
                     style = Paint.Style.FILL
@@ -445,11 +756,10 @@ object AnalogPhotoProcessor {
                     x += step
                 }
 
-                // Edge film markings
                 val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     textSize = bandH * 0.24f
-                    color = Color.rgb(235, 235, 228)
+                    color = Color.rgb(235, 220, 175)
                     letterSpacing = 0.12f
                 }
                 canvas.drawText(
@@ -474,9 +784,8 @@ object AnalogPhotoProcessor {
                 val totalH = ph + side + bottom
                 val framed = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(framed)
-                canvas.drawColor(Color.rgb(245, 245, 240))
+                canvas.drawColor(Color.rgb(245, 243, 236))
 
-                // Crisp neo-brutalist black frame around instant photo opening
                 val borderPaint = Paint().apply {
                     color = Color.rgb(10, 10, 10)
                     style = Paint.Style.STROKE
@@ -494,7 +803,7 @@ object AnalogPhotoProcessor {
                 val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     textSize = bottom * 0.18f
-                    color = Color.rgb(18, 18, 18)
+                    color = Color.rgb(22, 22, 22)
                     letterSpacing = 0.10f
                 }
                 canvas.drawText(
@@ -532,7 +841,6 @@ object AnalogPhotoProcessor {
                     style = Paint.Style.FILL
                 }
 
-                // Hard offset black shadow behind print inside proof sheet
                 val shadowShift = stroke * 2.2f
                 canvas.drawRect(
                     pad + shadowShift,
@@ -549,7 +857,6 @@ object AnalogPhotoProcessor {
                     (pad + ph).toFloat(),
                     inkPaint
                 )
-                // Outer brutalist sheet rule
                 canvas.drawRect(
                     stroke / 2f,
                     stroke / 2f,
