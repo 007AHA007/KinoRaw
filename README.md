@@ -36,15 +36,15 @@ A black-and-white **neo-brutalist retro analog camera** for Android built with K
 
 ## Publishing a Direct-Download Release on GitHub
 
-This repository includes an automated GitHub Actions workflow (`.github/workflows/release-apk.yml`) that builds the Android `.apk` and publishes it straight to **GitHub Releases**.
+This repository includes an automated GitHub Actions workflow (`.github/workflows/release-apk.yml`) that **automatically builds the Android `.apk` and publishes it to GitHub Releases on every push to `main`** (no extra steps required).
 
-### Option A — One-Click Release (from GitHub Web UI)
-1. Push this project to your GitHub repository.
-2. Go to the **Actions** tab → select **Build & Release Android APK**.
-3. Click **Run workflow**, enter a version tag (e.g. `v1.0.0`), and click **Run workflow**.
-4. Once finished (~2 minutes), your installable APK appears automatically on the **Releases** page for anyone to download.
+1. Push this project to GitHub.
+2. Wait ~2 minutes for the **Build & Release Android APK** workflow in the **Actions** tab to finish.
+3. Open your repository's **Releases** page — **`KinoRaw-latest.apk`** is ready for anyone to download and install directly on Android.
 
-### Option B — Tag Release (from Git CLI)
+### Creating a Numbered Version Release (Optional)
+- **From GitHub Web UI:** Go to **Actions → Build & Release Android APK → Run workflow**, enter a version tag (e.g. `v1.0.0`), and click **Run workflow**.
+- **From Git CLI:**
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
