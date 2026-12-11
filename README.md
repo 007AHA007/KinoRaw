@@ -6,12 +6,9 @@ A black-and-white **neo-brutalist retro analog camera** for Android built with K
 
 ## Direct Download (Android APK)
 
-- **Direct APK in this repo:** **[Download `KinoRaw.apk`](downloads/KinoRaw.apk)** (click **View raw** / **Download raw file** on GitHub)
-- **Automated Releases:** Or download the latest build from the **[GitHub Releases](../../releases/latest)** page.
-
-### How to Install on Android
-1. Download **`KinoRaw.apk`** to your Android phone.
-2. Open the downloaded `.apk` file and allow **"Install unknown apps"** for your browser or file manager if prompted.
+1. Open the **Releases** section in the right sidebar of this GitHub repository (or visit `https://github.com/<your-username>/<your-repo>/releases`).
+2. Under **Assets**, tap **`KinoRaw-latest.apk`** (or the latest versioned `KinoRaw-v*.apk`) to download it directly to your Android phone.
+3. Open the downloaded `.apk` file and allow **"Install unknown apps"** for your browser or file manager if prompted.
 
 > **Requirements:** Android 7.0 (API 24) or higher.
 

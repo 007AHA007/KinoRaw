@@ -19,7 +19,6 @@ debug.keystore
 *.jks
 *.keystore
 *.apk
-!downloads/KinoRaw.apk
 *.aab
 .android-preview/
 .build-outputs/

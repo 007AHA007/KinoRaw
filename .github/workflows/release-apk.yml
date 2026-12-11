@@ -121,6 +121,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.apk.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "Kino Raw (${{ steps.apk.outputs.tag }})"
           make_latest: true
           generate_release_notes: true
